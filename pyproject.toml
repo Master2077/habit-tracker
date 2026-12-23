@@ -1,0 +1,54 @@
+[project]
+name = "HabitTracker"
+version = "0.1.0"
+description = ""
+authors = [
+    {name = "Stoun",email = "doctor_stoun@example.com"}
+]
+readme = "README.md"
+requires-python = ">=3.12,<4.0"
+dependencies = [
+    "django (>=6.1.4,<7.0.0)",
+    "drf-yasg (>=1.21.18,<2.0.0)",
+    "python-dotenv (>=1.2.4,<2.0.0)",
+    "psycopg2-binary (>=2.9.13,<3.0.0)",
+    "django-cors-headers (>=4.9.0,<5.0.0)",
+    "requests (>=2.34.2,<3.0.0)",
+    "celery (>=5.7.0,<6.0.0)",
+    "djangorestframework (>=3.18.3,<4.0.0)",
+    "djangorestframework-simplejwt (>=5.5.1,<6.0.0)"
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.black]
+ line-length = 119
+ exclude = '''
+/(.git)/
+'''
+
+[tool.mypy]
+ disallow_untyped_defs = true
+ warn_return_any = true
+  exclude = '''
+/(venv)/
+'''
+
+ [tool.isort]
+line_length = 119
+
+
+[tool.coverage.report]
+exclude_lines = [
+    "if __name__ == .__main__.:",
+    "pragma: no cover",
+]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
