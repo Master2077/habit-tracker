@@ -14,7 +14,7 @@ dependencies = [
     "psycopg2-binary (>=2.9.13,<3.0.0)",
     "django-cors-headers (>=4.9.0,<5.0.0)",
     "requests (>=2.34.2,<3.0.0)",
-    "celery (>=5.7.0,<6.0.0)",
+    "celery[redis] (>=5.7.0,<6.0.0)",
     "djangorestframework (>=3.18.3,<4.0.0)",
     "djangorestframework-simplejwt (>=5.5.1,<6.0.0)"
 ]
@@ -22,11 +22,18 @@ dependencies = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 
+[tool.ruff]
+target-version = "py312"
+line-length = 79
+preview = true
+force-exclude = true
+extend-exclude = [".env", ".env.*"]
+
 [tool.ruff.lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E", "W", "F", "I"]
 
 [tool.black]
- line-length = 119
+ line-length = 79
  exclude = '''
 /(.git)/
 '''
@@ -39,16 +46,32 @@ select = ["E9", "F63", "F7", "F82"]
 '''
 
  [tool.isort]
-line_length = 119
+line_length = 79
 
+
+[tool.coverage.run]
+branch = true
+concurrency = ["thread"]
+source = ["users", "habits", "notifications"]
+omit = ["*/migrations/*", "*/tests.py", "*/test_*.py"]
 
 [tool.coverage.report]
+show_missing = true
+precision = 2
 exclude_lines = [
     "if __name__ == .__main__.:",
     "pragma: no cover",
 ]
 
+[tool.coverage.html]
+directory = "htmlcov"
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
+[dependency-groups]
+dev = [
+    "ruff (>=0.17.8,<0.18.0)",
+    "coverage (>=7.18.0,<8.0.0)"
+]
