@@ -1,7 +1,7 @@
-# Основные зависимости из poetry.lock; инструменты разработки находятся в группе dev.
-# Устанавливайте через pip install -r requirements.txt. Не заменяйте список выводом pip freeze.
+# Main dependencies pinned from poetry.lock; development tools use Poetry.
 amqp==5.4.2
 asgiref==3.14.0
+asttokens==3.0.2
 attrs==26.1.0
 billiard==4.3.2
 celery[redis]==5.7.0
@@ -11,20 +11,32 @@ click==8.5.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.4.1
+colorama==0.4.6 ; sys_platform == "win32"
 django==6.1.4
 django-cors-headers==4.9.0
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 drf-yasg==1.21.18
+executing==2.3.0
 idna==3.22
 importlib-resources==7.1.0
 inflection==0.6.1
+ipython==9.19.1
+ipython-pygments-lexers==1.2.0
+jedi==0.20.2
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 kombu==5.7.0
+matplotlib-inline==0.2.2
 packaging==26.3
+parso==0.8.8
+pexpect==4.9.0 ; sys_platform != "win32" and sys_platform != "emscripten"
 prompt-toolkit==3.0.53
+psutil==7.2.2 ; sys_platform != "emscripten" and sys_platform != "cygwin" and sys_platform != "android"
 psycopg2-binary==2.9.13
+ptyprocess==0.7.0 ; sys_platform != "win32" and sys_platform != "emscripten"
+pure-eval==0.2.4
+pygments==2.21.1
 pyjwt==2.15.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
@@ -36,7 +48,9 @@ requests==2.34.2
 rpds-py==2026.9.1
 six==1.17.0
 sqlparse==0.6.1
+stack-data==0.6.3
 swagger-spec-validator==3.0.4
+traitlets==5.16.1
 typing-extensions==4.16.0
 tzdata==2026.6 ; sys_platform == "win32" or platform_system == "Windows"
 tzlocal==5.4.5

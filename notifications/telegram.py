@@ -1,7 +1,25 @@
+import logging
 import re
 
 import requests
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+
+def network_failure_kind(error):
+    """Returns a fixed diagnostic label without exception text or URLs."""
+    for error_type, label in (
+        (requests.exceptions.SSLError, "tls_error"),
+        (requests.exceptions.ProxyError, "proxy_error"),
+        (requests.exceptions.ConnectTimeout, "connect_timeout"),
+        (requests.exceptions.ReadTimeout, "read_timeout"),
+        (requests.exceptions.Timeout, "timeout"),
+        (requests.exceptions.ConnectionError, "connection_error"),
+    ):
+        if isinstance(error, error_type):
+            return label
+    return "request_error"
 
 
 class TelegramError(Exception):
@@ -29,7 +47,11 @@ def call_api(method, payload=None, *, read_timeout=15):
             timeout=(5, read_timeout),
             allow_redirects=False,
         )
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        # Exception messages may contain the bot token in the request URL.
+        logger.warning(
+            "Telegram request failed: %s", network_failure_kind(exc)
+        )
         raise TelegramError("network_error", retryable=True) from None
     try:
         data = response.json()

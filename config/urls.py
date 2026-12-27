@@ -27,6 +27,8 @@ from habits.views import HabitViewSet
 from notifications.views import TelegramConnectionView, TelegramLinkView
 from users.views import LoginView, RefreshView, RegisterView
 
+from .health import health
+
 router = DefaultRouter()
 router.register("api/habits", HabitViewSet, basename="habit")
 
@@ -47,6 +49,7 @@ schema_view = get_schema_view(
 )
 
 urlpatterns = [
+    path("health/", health, name="health"),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
         schema_view.without_ui(cache_timeout=0),

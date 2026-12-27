@@ -3,11 +3,28 @@
 from unittest.mock import patch
 
 from django.contrib.staticfiles import finders
+from django.db import DatabaseError
 from django.test import TestCase
 from rest_framework.test import APITestCase
 from swagger_spec_validator.validator20 import validate_spec
 
 from users.models import User
+
+
+class HealthTests(TestCase):
+    def test_database_ready(self):
+        response = self.client.get("/health/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_database_unavailable(self):
+        with patch(
+            "config.health.connection.cursor",
+            side_effect=DatabaseError("private connection details"),
+        ):
+            response = self.client.get("/health/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
 
 
 class CorsTests(APITestCase):

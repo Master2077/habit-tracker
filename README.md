@@ -1,6 +1,6 @@
 # HabitTracker
 
-Бэкенд SPA-приложения «Трекер полезных привычек» по мотивам книги Джеймса Клира «Атомные привычки». Проект разработан на Django REST Framework и предназначен для локального запуска.
+Бэкенд SPA-приложения «Трекер полезных привычек» по мотивам книги Джеймса Клира «Атомные привычки». Проект разработан на Django REST Framework поддерживает локальный запуск и развёртывание на сервере через Docker Compose.
 
 ## Возможности
 
@@ -13,7 +13,7 @@
 
 ## Технологии и структура
 
-Python 3.12+, Django, Django REST Framework, PostgreSQL, SimpleJWT, Celery, Redis, Telegram Bot API, django-cors-headers и drf-yasg.
+Python 3.12+, Django, Django REST Framework, PostgreSQL, SimpleJWT, Celery, Redis, Telegram Bot API, django-cors-headers, drf-yasg, Gunicorn, Nginx, Docker Compose и GitHub Actions.
 
 | Каталог | Назначение |
 | --- | --- |
@@ -22,7 +22,155 @@ Python 3.12+, Django, Django REST Framework, PostgreSQL, SimpleJWT, Celery, Redi
 | `habits` | Модель привычки, валидация, права и API |
 | `notifications` | Привязка Telegram, polling, расписание и отправка напоминаний |
 
-## Установка
+## Запуск через Docker Compose
+
+Нужен Docker Desktop в режиме Linux containers (Windows) или Docker Engine
+с плагином Compose v2 на Linux. Команды выполняются из корня проекта.
+
+1. Создайте `.env` по `.env.template`, если его ещё нет. Существующий файл
+   не перезаписывайте. Заполните `DJANGO_SECRET_KEY`, `DB_PASSWORD` и
+   `TG_SECRET_KEY`. Задайте собственные `DB_NAME` и `DB_USER`.
+2. Остановите ранее запущенные вручную Django, worker, Beat и polling.
+   Один Telegram-бот не должен обслуживаться двумя обработчиками.
+3. Запустите весь проект одной командой:
+
+```powershell
+docker compose up -d --build --wait
+```
+
+Откройте [Swagger](http://127.0.0.1:8001/swagger/) или
+[ReDoc](http://127.0.0.1:8001/redoc/). Nginx раздаёт статику и передаёт
+запросы Gunicorn/Django. `--insecure` в Docker не нужен.
+
+Compose запускает PostgreSQL, Redis, Django, Celery worker, Celery Beat,
+Telegram polling и Nginx. Одноразовый сервис `migrate` выполняет миграции
+и `collectstatic` до запуска приложения. Его состояние `Exited (0)` нормально.
+
+В контейнерах `DB_HOST=postgres`, `DB_PORT=5432` и
+`CELERY_BROKER_URL=redis://redis:6379/0` задаются Compose автоматически.
+Локальные значения этих трёх переменных не мешают контейнерному запуску.
+Redis отдельный, поэтому индекс `0` здесь не конфликтует с другими проектами.
+Порты PostgreSQL и Redis не публикуются на компьютере. Существующая локальная
+БД не переносится: Docker создаёт отдельную БД в именованном томе.
+
+При `DEBUG=False` обязательно оставьте `localhost,127.0.0.1` в
+`ALLOWED_HOSTS`: они нужны для внутренних проверок доступности.
+Для сервера добавьте его IP или домен через запятую. `CSRF_TRUSTED_ORIGINS`
+содержит адрес с протоколом, например `http://203.0.113.10`, для Django admin.
+`CORS_ALLOWED_ORIGINS` по-прежнему содержит адреса фронтенда.
+
+```powershell
+docker compose ps -a
+docker compose logs --tail=100 web worker beat telegram nginx
+docker compose exec web python manage.py createsuperuser
+docker compose down
+```
+
+`down` сохраняет данные. Не используйте `down -v`, если БД нужна:
+этот параметр удаляет именованные тома. Хранятся БД, очередь Redis,
+статика и состояние Beat. Не запускайте несколько экземпляров Beat/polling.
+`GET /health/` возвращает 200 при доступной БД и 503 при ошибке соединения;
+этот маршрут не проверяет доставку Telegram или работоспособность worker.
+
+Основные зависимости образа устанавливаются по `poetry.lock` (группа `main`),
+WSGI-сервер — по `deploy/requirements.txt`. `.env`, виртуальное окружение и
+локальные отчёты исключены из контекста сборки. Секреты передаются при запуске,
+а не встраиваются в образ.
+
+## Сервер Ubuntu и SSH
+
+Подойдёт Ubuntu 24.04 LTS с доступом по SSH. Установите Docker Engine и
+Compose plugin по [официальной инструкции Docker для Ubuntu](https://docs.docker.com/engine/install/ubuntu/).
+Проверьте на сервере:
+
+```bash
+sudo docker version
+sudo docker compose version
+sudo adduser --disabled-password --gecos "" deploy
+sudo usermod -aG docker deploy
+sudo install -d -o deploy -g deploy -m 750 /opt/habittracker
+sudo install -d -o deploy -g deploy -m 700 /home/deploy/.ssh
+sudo touch /home/deploy/.ssh/authorized_keys
+sudo chown deploy:deploy /home/deploy/.ssh/authorized_keys
+sudo chmod 600 /home/deploy/.ssh/authorized_keys
+```
+
+Группа `docker` даёт административные возможности на сервере. Используйте
+отдельную пару ключей для CI. На своём компьютере создайте ключ командой
+`ssh-keygen -t ed25519 -f habittracker_deploy`, вне каталога репозитория.
+Для автоматического подключения этот ключ должен быть без парольной фразы.
+Добавьте содержимое публичного файла `habittracker_deploy.pub` в
+`/home/deploy/.ssh/authorized_keys` сервера. Приватный файл не публикуйте.
+Повторно войдите пользователем `deploy`, чтобы применилось членство в группе.
+
+Перед первым деплоем создайте на сервере `/opt/habittracker/.env` по
+репозиторному `.env.template` и выполните `chmod 600 /opt/habittracker/.env`.
+Заполните секреты и задайте:
+
+```dotenv
+HTTP_BIND=0.0.0.0
+HTTP_PORT=80
+ALLOWED_HOSTS=localhost,127.0.0.1,203.0.113.10
+CSRF_TRUSTED_ORIGINS=http://203.0.113.10
+```
+
+`203.0.113.10` — пример: замените его адресом своего сервера.
+Откройте в сетевых правилах сервера SSH-порт и TCP 80, не открывайте 5432/6379.
+Текущая конфигурация предоставляет HTTP для учебного развёртывания.
+Перед передачей реальных паролей через интернет настройте HTTPS с сертификатом
+в Nginx; конфигурация сертификата зависит от вашего домена.
+
+## GitHub Actions и автоматический деплой
+
+Workflow `.github/workflows/ci-cd.yml` запускается для push в `develop`/`main`
+и pull request в эти ветки. После проверок он собирает Django- и Nginx-образы,
+поднимает приложение с PostgreSQL/Redis и проверяет HTTP и раздачу статики.
+Настоящий Telegram-бот в CI не запускается. Не добавляйте его ключ в CI.
+
+Деплой разрешён только из `main` после успешных предыдущих заданий.
+На сервер передаются именно собранные образы с тегом SHA коммита, повторной
+сборки на сервере нет. Нужен сервер Linux x86_64, как у сборочного runner.
+До подготовки сервера оставьте `DEPLOY_ENABLED` не заданной: проверки будут
+работать, а задание deploy будет пропущено.
+
+В GitHub откройте Settings → Environments и создайте `production`.
+В нём добавьте secrets:
+
+| Secret | Значение |
+| --- | --- |
+| `SSH_HOST` | IP или домен сервера |
+| `SSH_PORT` | SSH-порт, обычно `22` |
+| `SSH_USER` | `deploy` |
+| `SSH_PRIVATE_KEY` | Полное содержимое приватного ключа для CI |
+| `SSH_KNOWN_HOSTS` | Проверенная строка ключа SSH-сервера в формате known_hosts |
+
+Получить строку можно `ssh-keyscan -p 22 -t ed25519 SERVER` на своём компьютере.
+Перед сохранением сверьте отпечаток с сервером через доверенную консоль
+провайдера (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Не доверяйте
+результату сканирования без сверки. Для нестандартного порта сохраните запись
+с форматом `[SERVER]:PORT`. Проверка SSH host key в workflow обязательна.
+
+Затем в Settings → Secrets and variables → Actions → Variables добавьте
+**repository variable** `DEPLOY_ENABLED` со значением `true`.
+Для полностью автоматического деплоя не включайте обязательное ручное
+подтверждение environment. Защитите `main` и разрешайте слияние только после
+успешных заданий `checks` и `images`. Изменения workflow проверяйте при review.
+
+Слейте изменения в `main`: Actions передаст релиз в
+`/opt/habittracker/releases/<SHA>`, загрузит образы, остановит старые процессы,
+применит миграции и запустит Compose. Возможен короткий перерыв в работе.
+`/opt/habittracker/current-release` записывается только после успешной проверки
+HTTP. Параллельные деплои блокируются; тома и серверный `.env` сохраняются.
+При ошибке миграции/запуска workflow завершится ошибкой, а не объявит успех.
+Автоматического отката миграций нет: перед изменением схемы сохраняйте резервную
+копию БД. Старые архивы в `releases` можно удалять вручную после проверки релиза,
+сохраняя текущий и нужные для восстановления.
+
+Повторить запуск workflow можно через Actions → CI and deployment → Run workflow
+для ветки `main`. Проверить приложение после деплоя:
+`http://SERVER/health/` и `http://SERVER/swagger/`.
+
+## Установка без Docker
 
 Нужны Python версии от 3.12 до 4.0 (не включая 4.0), запущенные PostgreSQL и Redis. Для проекта создайте отдельную БД PostgreSQL и выделите Redis-базу, не занятую другими приложениями. Docker необязателен. Установка Python-пакетов не запускает серверы PostgreSQL и Redis.
 
@@ -54,7 +202,7 @@ python -m pip install -r requirements.txt
 
 `requirements.txt` содержит основные зависимости из `poetry.lock`, включая Redis-клиент. Инструменты разработки выделены в группу `dev` в `pyproject.toml`. Выберите один способ установки зависимостей проекта.
 
-## Настройка окружения
+## Настройка окружения для запуска без Docker
 
 Создайте локальный файл `.env` в корне проекта по образцу `.env.template` и заполните значения. Если `.env` уже существует, обновите необходимые параметры, не заменяя файл целиком. Не добавляйте секреты в Git.
 
@@ -62,6 +210,8 @@ python -m pip install -r requirements.txt
 | --- | --- |
 | `DJANGO_SECRET_KEY` | Собственный секретный ключ Django |
 | `DEBUG` | `True` или `False`; по умолчанию `False` |
+| `ALLOWED_HOSTS` | Хосты Django через запятую; локально `localhost,127.0.0.1` |
+| `CSRF_TRUSTED_ORIGINS` | Доверенные адреса с протоколом для CSRF, например адрес Django admin |
 | `DB_NAME` | Имя отдельной БД HabitTracker |
 | `DB_USER` | Пользователь PostgreSQL с доступом к этой БД |
 | `DB_PASSWORD` | Пароль пользователя PostgreSQL |
@@ -138,6 +288,7 @@ python -m celery -A config.celery:app beat --loglevel=INFO
 
 | Метод | Путь | Назначение |
 | --- | --- | --- |
+| GET | `/health/` | Проверка доступности Django и БД, без авторизации |
 | POST | `/api/users/register/` | Регистрация: `email`, `password`, необязательно `timezone` |
 | POST | `/api/token/` | Вход по `email` и `password`; получение `access` и `refresh` |
 | POST | `/api/token/refresh/` | Обновление access-токена по `refresh` |
@@ -148,7 +299,7 @@ python -m celery -A config.celery:app beat --loglevel=INFO
 | GET | `/api/telegram/connection/` | Состояние привязки: `connected`, `active` |
 | DELETE | `/api/telegram/connection/` | Отключение привязки и отмена ожидающих уведомлений |
 
-Регистрация, вход и обновление токена доступны без access-токена. Остальные перечисленные маршруты, включая публичный список привычек, требуют авторизации.
+Проверка доступности, регистрация, вход и обновление токена доступны без access-токена. Остальные перечисленные маршруты, включая публичный список привычек, требуют авторизации.
 
 Для работы через Swagger получите токены в `/api/token/`, нажмите **Authorize** и введите `Bearer <access>`. Когда access-токен истечёт, обновите его через `/api/token/refresh/` и повторно укажите в Authorize. Кнопка **Execute** выполняет настоящий запрос к API.
 

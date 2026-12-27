@@ -16,7 +16,8 @@ dependencies = [
     "requests (>=2.34.2,<3.0.0)",
     "celery[redis] (>=5.7.0,<6.0.0)",
     "djangorestframework (>=3.18.3,<4.0.0)",
-    "djangorestframework-simplejwt (>=5.5.1,<6.0.0)"
+    "djangorestframework-simplejwt (>=5.5.1,<6.0.0)",
+    "ipython (>=9.19.1,<10.0.0)"
 ]
 
 [tool.pytest.ini_options]
