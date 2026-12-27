@@ -140,6 +140,37 @@ class LinkingTests(APITestCase):
 
 class TelegramClientTests(TestCase):
     @patch("notifications.telegram.requests.post")
+    def test_network_logs_classify_failure_without_secrets(self, post):
+        for error_type, expected in (
+            (requests.exceptions.SSLError, "tls_error"),
+            (requests.exceptions.ProxyError, "proxy_error"),
+            (requests.exceptions.ConnectTimeout, "connect_timeout"),
+            (requests.exceptions.ReadTimeout, "read_timeout"),
+            (requests.exceptions.Timeout, "timeout"),
+            (requests.exceptions.ConnectionError, "connection_error"),
+            (requests.exceptions.RequestException, "request_error"),
+        ):
+            with self.subTest(error_type=error_type):
+                post.side_effect = error_type(
+                    "https://api.telegram.org/botSECRET/getMe"
+                )
+                with (
+                    self.assertLogs(
+                        "notifications.telegram", level="WARNING"
+                    ) as logs,
+                    self.assertRaises(TelegramError) as caught,
+                ):
+                    call_api("getMe")
+                self.assertEqual(
+                    logs.records[0].getMessage(),
+                    f"Telegram request failed: {expected}",
+                )
+                self.assertIsNone(logs.records[0].exc_info)
+                self.assertNotIn("SECRET", " ".join(logs.output))
+                self.assertEqual(caught.exception.code, "network_error")
+                self.assertTrue(caught.exception.retryable)
+
+    @patch("notifications.telegram.requests.post")
     def test_request_parameters(self, post):
         post.return_value = Mock(status_code=200)
         post.return_value.json.return_value = {
@@ -247,6 +278,81 @@ class PollingTests(TestCase):
         acquire_lease("second")
         with self.assertRaises(PollingBusy):
             process_update("first", self.update)
+
+    @patch("notifications.management.commands.poll_telegram.time.sleep")
+    @patch(
+        "notifications.management.commands.poll_telegram.get_updates",
+        side_effect=KeyboardInterrupt,
+    )
+    @patch("notifications.management.commands.poll_telegram.call_api")
+    def test_startup_retries_transient_error(self, api, updates, sleep):
+        api.side_effect = [
+            TelegramError("network_error", retryable=True),
+            {"url": ""},
+        ]
+        errors = StringIO()
+        call_command("poll_telegram", stdout=StringIO(), stderr=errors)
+        self.assertEqual(api.call_count, 2)
+        sleep.assert_called_once_with(5)
+        updates.assert_called_once_with(0)
+        self.assertIn("getWebhookInfo", errors.getvalue())
+        self.assertEqual(TelegramPollingState.objects.get().lease_owner, "")
+
+    @patch("notifications.management.commands.poll_telegram.time.sleep")
+    @patch("notifications.management.commands.poll_telegram.get_updates")
+    @patch("notifications.management.commands.poll_telegram.call_api")
+    def test_startup_fatal_error_and_once_do_not_retry(
+        self, api, updates, sleep
+    ):
+        for error, once in (
+            (TelegramError("token_invalid"), False),
+            (TelegramError("network_error", retryable=True), True),
+        ):
+            with self.subTest(code=error.code, once=once):
+                api.reset_mock()
+                api.side_effect = error
+                with self.assertRaisesMessage(CommandError, error.code):
+                    call_command("poll_telegram", once=once, stdout=StringIO())
+                api.assert_called_once_with("getWebhookInfo")
+                self.assertEqual(
+                    TelegramPollingState.objects.get().lease_owner, ""
+                )
+        sleep.assert_not_called()
+        updates.assert_not_called()
+
+    @patch("notifications.management.commands.poll_telegram.time.sleep")
+    @patch("notifications.management.commands.poll_telegram.get_updates")
+    @patch(
+        "notifications.management.commands.poll_telegram.call_api",
+        return_value={"url": ""},
+    )
+    def test_polling_retry_renews_lease_during_long_wait(
+        self, api, updates, sleep
+    ):
+        updates.side_effect = [
+            TelegramError("rate_limited", retryable=True, retry_after=95),
+            KeyboardInterrupt,
+        ]
+        start = timezone.now()
+        elapsed = 0
+
+        def wait(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            with self.assertRaises(PollingBusy):
+                acquire_lease("competing-poller")
+
+        sleep.side_effect = wait
+        with patch(
+            "notifications.polling.timezone.now",
+            side_effect=lambda: start + timedelta(seconds=elapsed),
+        ):
+            call_command("poll_telegram", stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(
+            [call.args[0] for call in sleep.call_args_list], [30, 30, 30, 5]
+        )
+        self.assertEqual(updates.call_count, 2)
+        self.assertEqual(TelegramPollingState.objects.get().lease_owner, "")
 
     @patch("notifications.management.commands.poll_telegram.send_message")
     @patch("notifications.management.commands.poll_telegram.get_updates")

@@ -34,7 +34,16 @@ class Command(BaseCommand):
         owner = uuid.uuid4().hex
         try:
             acquire_lease(owner)
-            if call_api("getWebhookInfo").get("url"):
+            while True:
+                acquire_lease(owner)
+                try:
+                    webhook = call_api("getWebhookInfo")
+                    break
+                except TelegramError as exc:
+                    if not exc.retryable or options["once"]:
+                        raise
+                    self.wait_retry(owner, exc, "getWebhookInfo")
+            if webhook.get("url"):
                 raise CommandError(
                     (
                         "У бота настроен webhook. Отключите его перед "
@@ -51,18 +60,7 @@ class Command(BaseCommand):
                 except TelegramError as exc:
                     if not exc.retryable or options["once"]:
                         raise
-                    self.stderr.write(
-                        f"Ошибка Telegram: {exc.code}. "
-                        "Повторная попытка позже."
-                    )
-                    # Короткие ожидания позволяют продлевать блокировку
-                    # при retry_after.
-                    remaining = max(5, exc.retry_after)
-                    while remaining > 0:
-                        acquire_lease(owner)
-                        pause = min(remaining, 30)
-                        time.sleep(pause)
-                        remaining -= pause
+                    self.wait_retry(owner, exc, "getUpdates")
                     continue
                 for update in updates:
                     reply = process_update(owner, update)
@@ -92,3 +90,16 @@ class Command(BaseCommand):
             self.stdout.write("Обработчик остановлен.")
         finally:
             release_lease(owner)
+
+    def wait_retry(self, owner, error, method):
+        self.stderr.write(
+            f"Ошибка Telegram ({method}): {error.code}. "
+            "Повторная попытка позже."
+        )
+        # Renew the lease during long retry_after waits.
+        remaining = max(5, error.retry_after)
+        while remaining > 0:
+            acquire_lease(owner)
+            pause = min(remaining, 30)
+            time.sleep(pause)
+            remaining -= pause
