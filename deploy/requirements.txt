@@ -1,0 +1,2 @@
+# Linux WSGI server, installed in addition to the Poetry main group.
+gunicorn==23.0.0
